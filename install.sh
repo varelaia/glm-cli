@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# glm-cli installer — Claude Code + Z.ai GLM-4.7 wrappers.
+# glm-cli installer — Claude Code + Z.ai GLM-5.2 wrappers.
 # Idempotent. Does NOT touch Claude's global settings.json, so your default
 # `claude` (Anthropic / Max plan) stays untouched. glm/glmf only override env
 # vars for the duration of their own invocation.
@@ -16,12 +16,13 @@
 # tests can exercise ensure_path() in isolation under a fake HOME.
 set -euo pipefail
 
-ZAI_BASE_URL="https://api.z.ai/api/anthropic"
+umask 077
 KEY_FILE="${HOME}/.zai_api_key"
 LOCAL_BIN="${HOME}/.local/bin"
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR=""
+if [[ -n ${BASH_SOURCE[0]:-} ]]; then SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
 # Where to fetch the wrappers from when there is no local clone (curl|bash mode).
-WRAPPER_URL="https://raw.githubusercontent.com/varelaia/glm-cli/main/bin"
+WRAPPER_URL="${GLM_WRAPPER_URL:-https://raw.githubusercontent.com/varelaia/glm-cli/main/bin}"
 
 c_ok()   { printf "  \033[32m✓\033[0m %s\n" "$1"; }
 c_info() { printf "  \033[36m→\033[0m %s\n" "$1"; }
@@ -57,12 +58,14 @@ install_script() {
   local name="$1" src dest
   src="${SCRIPT_DIR}/bin/${name}"
   dest="${LOCAL_BIN}/${name}"
-  if [ -f "$src" ]; then
+  if [[ -n $SCRIPT_DIR && -f $src ]]; then
     install -m 0755 "$src" "$dest"
   else
     c_info "fetching ${name} from repo (curl|bash mode)…"
-    curl -fsSL "${WRAPPER_URL}/${name}" -o "$dest" || { c_err "could not fetch ${name} from ${WRAPPER_URL}"; exit 1; }
-    chmod 0755 "$dest"
+    local tmp
+    tmp=$(mktemp "$LOCAL_BIN/.glm-install.XXXXXXXX")
+    if ! curl -fsSL "${WRAPPER_URL}/${name}" -o "$tmp"; then rm -f "$tmp"; return 1; fi
+    bash -n "$tmp" && chmod 0755 "$tmp" && mv -f "$tmp" "$dest" || return 1
   fi
   c_ok "installed ${name} → ${dest}"
 }
@@ -98,11 +101,12 @@ resolve_key() {
 }
 
 main() {
-  echo "▸ glm-cli installer — Claude Code + Z.ai GLM-4.7"
+  echo "▸ glm-cli installer — Claude Code + Z.ai GLM-5.2"
 
   # 1) dependencies
   command -v curl >/dev/null 2>&1 || { c_err "curl is required (install it first)"; exit 1; }
 
+  export PATH="$LOCAL_BIN:$PATH"
   # 2) Claude Code (official native installer)
   if command -v claude >/dev/null 2>&1; then
     c_ok "Claude Code already installed: $(command -v claude)"
@@ -110,8 +114,7 @@ main() {
     c_info "Installing Claude Code via official native installer…"
     curl -fsSL https://claude.ai/install.sh | bash
   fi
-  command -v claude >/dev/null 2>&1 \
-    || c_warn "claude not on PATH in this shell yet — it will be after you restart the shell."
+  claude --version || { c_err "Claude Code no arranca."; return 1; }
 
   # 3) ensure ~/.local/bin is on PATH
   mkdir -p "$LOCAL_BIN"
@@ -120,6 +123,7 @@ main() {
   # 4) install glm / glmf wrappers
   install_script glm
   install_script glmf
+  install_script glm54
 
   # 5) Z.ai API key
   resolve_key
@@ -198,24 +202,19 @@ print(broken)
   if [ "${GLM_CLI_NO_VERIFY:-0}" = "1" ]; then
     c_warn "GLM_CLI_NO_VERIFY=1 — skipping Z.ai endpoint check."
   else
-    c_info "Verifying Z.ai endpoint (glm-4.7)…"
-    local http
-    http=$(curl -s -o /dev/null -w "%{http_code}" "$ZAI_BASE_URL/v1/messages" \
-      -H "Authorization: Bearer $key" \
-      -H "anthropic-version: 2023-06-01" \
-      -d '{"model":"glm-4.7","max_tokens":16,"messages":[{"role":"user","content":"ping"}]}' || true)
-    case "$http" in
-      200) c_ok "Z.ai GLM-4.7 reachable (HTTP 200) — you're ready." ;;
-      401|403) c_err "auth failed (HTTP ${http}). Key may be truncated — check https://z.ai/manage-apikey"; exit 1 ;;
-      429) c_warn "rate-limited (HTTP 429) during verify — config is correct; retry in a minute." ;;
-      *) c_warn "unexpected HTTP ${http} from Z.ai — config saved; check network/key." ;;
-    esac
+    c_info "Probando el lanzador glm con una consulta breve a Z.ai…"
+    local reply
+    reply=$(env -u ZAI_API_KEY "$LOCAL_BIN/glm" -p 'Responde OK.' --tools '' --no-session-persistence) || {
+      c_err "La consulta con glm falló. Comprueba modelo, clave y cuota."; return 1;
+    }
+    [[ -n $reply ]] || { c_err "Z.ai devolvió una respuesta vacía."; return 1; }
   fi
 
   echo
   echo "  ▸ Done. Start a fresh shell (or 'source ~/.bashrc'), then:"
-  echo "      glm      # Claude Code on GLM-4.7  (200K ctx, thinking ON) — heavy work"
+  echo "      glm      # Claude Code on GLM-5.2  (1M ctx, thinking ON) — heavy work"
   echo "      glmf     # Claude Code on GLM-5-turbo (fast, thinking off) — quick tasks"
+  echo "      glm54    # GLM-5.4"
   echo "      claude   # unchanged — still your default (Anthropic)"
   echo "    On first launch it asks \"Use this API key?\" → Yes (once). Verify with /model."
 }

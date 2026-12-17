@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -eu
+export GLM_MODEL="${GLM_MODEL:-glm-5.4}"
+exec "$(dirname "$0")/glm" "$@"
