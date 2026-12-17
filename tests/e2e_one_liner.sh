@@ -34,7 +34,7 @@ mock_key="$(printf 'a%.0s' $(seq 1 32)).test"
 # branch). cwd=$tmp ⇒ SCRIPT_DIR=$tmp. A prior version ran install.sh from a
 # file, which hid the stdin-pipe caveat that breaks interactive reads.
 cat "$SCRIPT_DIR/install.sh" | ( cd "$tmp" && HOME="$tmp" SHELL="/bin/bash" \
-  GLM_CLI_NO_VERIFY=1 ZAI_API_KEY="$mock_key" \
+  GLM_WRAPPER_URL="file://$SCRIPT_DIR/bin" GLM_CLI_NO_VERIFY=1 ZAI_API_KEY="$mock_key" \
   bash ) >"$tmp/install.log" 2>&1
 rc=$?
 
@@ -45,6 +45,7 @@ bad() { printf "  \033[31m✗\033[0m %s\n" "$1"; FAIL=$((FAIL+1)); }
 [ "$rc" = 0 ] && ok "install.sh exited 0" || { bad "install.sh exited $rc"; echo "---- install.log ----"; cat "$tmp/install.log"; }
 
 [ -x "$tmp/.local/bin/glm" ]  && ok "glm wrapper installed + executable"  || bad "glm wrapper missing/not-exec"
+[ -x "$tmp/.local/bin/glm54" ] && ok "glm54 installed" || bad "glm54 missing"
 [ -x "$tmp/.local/bin/glmf" ] && ok "glmf wrapper installed + executable" || bad "glmf wrapper missing/not-exec"
 
 n="$(grep -cE '(^|[[:space:]])(export[[:space:]]+)?PATH=.*\.local/bin' "$tmp/.bashrc" 2>/dev/null || printf 0)"
